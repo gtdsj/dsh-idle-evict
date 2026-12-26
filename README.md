@@ -13,8 +13,10 @@ resumes the session on the next interaction.
 - Default idle timeout: **30 minutes**.
 - Dry-run mode, per-session exclusions, and conservative safety checks.
 - Validated in unit tests and against an isolated real DSH instance
-  (**0.4.0-alpha.1**, Node 24). It has not been published to npm by this
-  project, and compatibility with other DSH versions is not yet verified.
+  (**0.4.0-alpha.1**, Node 24). Published on
+  [npm](https://www.npmjs.com/package/dsh-idle-evict); source and issues are on
+  [GitHub](https://github.com/gtdsj/dsh-idle-evict). Compatibility with other
+  DSH versions is not yet verified.
 
 See [Chinese README](README.zh.md) and [compatibility notes](docs/compatibility.md).
 
@@ -29,14 +31,20 @@ See [Chinese README](README.zh.md) and [compatibility notes](docs/compatibility.
 
 ## Install
 
-Build a local tarball and add it to the DSH profile that hosts the Web UI:
+Add the package to the DSH profile that hosts the Web UI:
+
+```sh
+dsh plugin --profile <profile> add dsh-idle-evict
+```
+
+Alternatively, build the checkout and install the local tarball:
 
 ```sh
 npm pack
 dsh plugin --profile <profile> add ./dsh-idle-evict-0.1.0.tgz
 ```
 
-The isolated validation ran this as
+The isolated validation installed a local tarball with the same contents using
 `dsh plugin --profile web add <local.tgz> --offline --ignore-scripts` with
 pnpm 11.28.5 / npm 11.21.3; the plugin manager automatically activated the
 bundle patch and loaded the plugin with its defaults. See
@@ -225,8 +233,8 @@ The suite currently has **171 passing tests**. Source layout:
   what was not tested.
 
 No credentials, production hostnames, or operator-local paths belong in this
-repository. Issues and pull requests are welcome once a public repository is
-established.
+repository. Issues and pull requests are welcome in the
+[GitHub repository](https://github.com/gtdsj/dsh-idle-evict/issues).
 
 ## License
 

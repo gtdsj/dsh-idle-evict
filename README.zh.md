@@ -12,7 +12,8 @@
 - 默认空闲阈值 **30 分钟**。
 - 支持 `dryRun` 观察、按会话 id 排除，以及保守的安全检查。
 - 已通过单元测试和隔离环境中的真实 DSH 实例验证（**0.4.0-alpha.1**、Node 24）。
-  本项目尚未发布到 npm，尚未验证其他 DSH 版本。
+  包已发布到 [npm](https://www.npmjs.com/package/dsh-idle-evict)，源码与 issue
+  位于 [GitHub](https://github.com/gtdsj/dsh-idle-evict)；尚未验证其他 DSH 版本。
 
 英文版见 [README.md](README.md)，兼容性细节见 [docs/compatibility.md](docs/compatibility.md)。
 
@@ -26,14 +27,20 @@
 
 ## 安装
 
-生成离线包，并把它加入承载 Web UI 的 DSH profile：
+把包加入承载 Web UI 的 DSH profile：
+
+```sh
+dsh plugin --profile <profile> add dsh-idle-evict
+```
+
+也可以在仓库中生成离线包再安装：
 
 ```sh
 npm pack
 dsh plugin --profile <profile> add ./dsh-idle-evict-0.1.0.tgz
 ```
 
-隔离验证中实际使用的是
+隔离验证中实际安装的是内容相同的本地离线包：
 `dsh plugin --profile web add <local.tgz> --offline --ignore-scripts`
 （pnpm 11.28.5 / npm 11.21.3）。插件管理器自动激活了 bundle patch，并以默认
 配置加载插件；见 [docs/verification.md](docs/verification.md#installation-check)。
@@ -188,8 +195,8 @@ npm pack --dry-run
   检查清单。
 - [docs/verification.md](docs/verification.md)：验证证据及尚未验证的内容。
 
-仓库中不应出现凭据、生产主机名或操作者本机路径。公开仓库建立后欢迎提交 issue
-与 pull request。
+仓库中不应出现凭据、生产主机名或操作者本机路径。欢迎在
+[GitHub](https://github.com/gtdsj/dsh-idle-evict/issues) 提交 issue 与 pull request。
 
 ## 许可证
 

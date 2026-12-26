@@ -1,13 +1,13 @@
 # Verification
 
-This file records what was actually executed for `dsh-idle-evict` 0.1.0 and
-the unreleased settings-page revision, and what remains a deployment
+This file records what was actually executed for the `dsh-idle-evict` 0.1.0
+release, including its settings-page feature, and what remains a deployment
 activity. It contains no credentials, server addresses, or operator-local
 paths.
 
 ## Revision verified
 
-- Settings-page revision (current working tree): `lib/index.js` SHA-256
+- Published 0.1.0 release (with the settings page): `lib/index.js` SHA-256
   `eed9a1e39c6903d67d21bf66eeb8e19d31b46ab2ea1c3481ac7253c83939efb0`,
   `lib/config.js` SHA-256
   `1eaf9a6fa2de185c76fb1ce9cb388b708184b6d70bad0a41058b24ec3631f0b9`,
@@ -16,9 +16,12 @@ paths.
   The working-tree UI validation tarball was 28608 bytes, SHA-256
   `1e1eec56738d3c3937444830c4e4fa0b78ee5946a75b2fe97c22037d84f48477`;
   its installed `lib/index.js` and `client.js` matched the hashes above.
-  The final tarball built after the README/CHANGELOG edits is 30589 bytes,
-  SHA-256
-  `96a2594f4e709928a162ab3f2dccf220a44bbd91dd58f8985e2c49ab3dda45b0`,
+  An earlier release tarball built after the README/CHANGELOG edits was 30589
+  bytes, SHA-256
+  `96a2594f4e709928a162ab3f2dccf220a44bbd91dd58f8985e2c49ab3dda45b0`.
+  The published tarball, with final repository metadata and install
+  instructions, is 30569 bytes, SHA-256
+  `d680406e931c775581c3f118c316539ff3bf6f7a1939b9a0288b6534cbb47330`,
   with 10 files: `lib/index.js`, `lib/config.js`, `lib/registry.js`,
   `client.js`, `cordis.patch.yml`, `package.json`, two READMEs, `LICENSE`,
   and `CHANGELOG.md`. It contains no tests, docs, lockfile, or local tooling.
@@ -217,5 +220,6 @@ the upstream settings transport can never leave a form pending.
   closed.
 - The integration harness used temporary overlays for functional tests and a
   local packed tarball for the isolated plugin-manager installation check. It
-  did not use a published npm artifact. Publishing, creating a public Git
-  repository, and checking package-name availability remain owner decisions.
+  did not use a published npm artifact. The package was subsequently published
+  to npm and the GitHub repository was made public; the registry artifact is
+  byte-identical to the release tarball checked above.

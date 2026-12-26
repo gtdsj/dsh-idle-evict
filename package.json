@@ -3,6 +3,14 @@
   "version": "0.1.0",
   "description": "Idle-session eviction plugin for DeepSeek Harness: dispose idle top-level agents to release memory without losing session history.",
   "license": "MIT",
+  "homepage": "https://github.com/gtdsj/dsh-idle-evict#readme",
+  "bugs": {
+    "url": "https://github.com/gtdsj/dsh-idle-evict/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gtdsj/dsh-idle-evict.git"
+  },
   "type": "module",
   "main": "lib/index.js",
   "exports": {
