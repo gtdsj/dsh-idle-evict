@@ -678,17 +678,24 @@ test('a start still in flight when stop runs is not tracked', async (t) => {
   assert.equal(handle.disposeCalls, 0);
 });
 
-test('enabled:false performs no hooking, listener registration, or timer creation', async (t) => {
+test('enabled:false installs and keeps tracking, but sweeps do not evict', async (t) => {
   const h = useHarness(t);
   const original = h.raw.start;
   h.apply({ enabled: false });
-  assert.equal(h.effectCalls, 0);
-  assert.equal(Object.prototype.hasOwnProperty.call(h.raw, 'start'), false);
-  assert.equal(h.raw.start, original);
-  assert.equal(h.listeners.size, 0);
+  // The plugin stays installed so the settings form can enable it later
+  // without restarting. Hooking and listeners are therefore expected even
+  // while eviction is switched off.
+  assert.equal(h.effectCalls, 1);
+  assert.notEqual(h.raw.start, original);
+  assert.equal(h.listeners.has('loader/volatile-update'), true);
+
+  const { handle } = await h.spawn({ id: 's-disabled' });
   mock.timers.tick(20_000);
   await settle();
-  assert.equal(h.logs.length, 0);
+  assert.equal(handle.disposeCalls, 0);
+  assert.equal(h.registry.has('s-disabled'), true);
+  assert.ok(h.messages('info').every((m) => !m.includes('evicted session s-disabled')));
+  assert.ok(h.messages('info').every((m) => !m.includes('would evict session s-disabled')));
 });
 
 test('capability detection failure warns, returns, and leaves the registry untouched', async (t) => {

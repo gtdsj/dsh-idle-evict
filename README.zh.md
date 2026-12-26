@@ -5,7 +5,10 @@
 宿主把所有会话的 Agent / Session / 投影无限保留到进程重启。历史仍保存在磁盘上，
 用户下次操作时由 DSH 正常恢复会话。
 
-- 零 DSH 核心改动、零运行时依赖、无需构建。
+- 零 DSH 核心改动、无需构建；Host 只有一个运行时依赖
+  `@deepseek-ai/schemastery`，用于官方配置 schema。
+- 内置 DSH 设置页，可在 Web UI 中编辑并校验全部选项；保存后直接应用到正在
+  运行的插件，无需重启 DSH 进程。
 - 默认空闲阈值 **30 分钟**。
 - 支持 `dryRun` 观察、按会话 id 排除，以及保守的安全检查。
 - 已通过单元测试和隔离环境中的真实 DSH 实例验证（**0.4.0-alpha.1**、Node 24）。
@@ -38,6 +41,11 @@ dsh plugin --profile <profile> add ./dsh-idle-evict-0.1.0.tgz
 安装后重启该 DSH 进程。本包在 `package.json` 的 `dsh.bundle.patch` 中声明了
 `cordis.patch.yml`，以 `idle-evict` 插入插件，默认启用并使用安全默认值。以上
 命令遵循 DSH 插件 CLI。
+
+重启后，在 DSH Web UI 打开 **「插件」→「dsh-idle-evict」→「设置」→
+「配置 dsh-idle-evict」**。表单通过 DSH 的 `configEditor` 读写 profile 的
+`cordis.patch.yml`，并用插件导出的 `Config` schema 校验。保存合法配置不会重启
+Host 进程，也不会重新加载本插件。
 
 > **安装前已经存活的会话不会被跟踪。** 插件只能保留它生效之后启动的会话的
 > handle。安装后请重启一次 DSH，让存量会话经由 `AgentRegistry.start()` 重新
@@ -72,15 +80,28 @@ dsh plugin --profile <profile> add ./dsh-idle-evict-0.1.0.tgz
 
 | 选项 | 默认值 | 说明 |
 | --- | --- | --- |
-| `enabled` | `true` | `false` 时不包装 `start`、不注册监听器、不创建定时器。 |
+| `enabled` | `true` | `false` 时暂停扫描和淘汰；实时跟踪仍保留，便于在设置页重新启用。 |
 | `idleTimeoutMs` | `1800000`（30 分钟） | 最短空闲时间；有限数字且至少 `1000` 毫秒。 |
 | `sweepIntervalMs` | `60000` | 扫描周期，`1000`–`3600000` 毫秒；定时器会 `unref`。 |
 | `excludeSessionIds` | `[]` | 永不淘汰的会话 id；只保留非空字符串并去重。 |
 | `dryRun` | `false` | 每个空闲周期最多记录一次候选，不 flush、不 dispose。 |
 | `logEvictions` | `true` | 是否输出 would-evict / evicted 的 info 日志；警告不受此项关闭影响。 |
 
-非法值回退默认值并告警；未知键忽略。配置只在插件加载时读取一次，修改后需重启
-或重载。
+导出给 DSH 的 `Config` schema 把六个字段都声明为 volatile，因此设置控制器可以
+在插件运行期间保存它们。保存的值先由 Host 校验，再写入 profile patch 并推送到
+实时配置引用；插件随即使用新的超时、排除列表、dry-run/日志开关和启用状态，
+检查间隔变化时还会重建扫描定时器。表单接受用换行或逗号分隔的排除会话 id，
+会去掉每项首尾空白并去重。非法输入会在字段下方显示错误并禁用「保存」。如果
+绕过设置页或 `configEditor` 手工编辑 profile YAML，仍需按 DSH 的常规方式重载
+或重启该 profile。
+
+`enabled: false` 会停止新的候选检查和淘汰，但监听器与 `start` 包装仍保留，以便
+稍后从设置页重新启用。插件安装期间启动的会话在停用状态下仍会被跟踪（空闲计时
+也继续）；重新启用后，原本已跟踪且空闲超过阈值的会话可能立刻变为可淘汰。
+重新启用仍不会追溯那些在插件安装前就已经存活的会话。
+
+程序化调用或旧式普通对象配置仍经过 `normalizeConfig`：非法值回退默认值并告警，
+未知键忽略。使用 DSH schema 的表单路径会在保存前拒绝非法值，不会送到插件。
 
 ## 淘汰判定
 
@@ -152,12 +173,15 @@ npm test        # Node 24 内置测试运行器；不依赖网络或真实 DSH
 npm pack --dry-run
 ```
 
-当前共 **153 项测试通过**。源码结构：
+当前共 **171 项测试通过**。源码结构：
 
 - `lib/index.js`：安装/生命周期、事件跟踪、各类闸门、持久化验证、有界并发扫描、
   释放逻辑。
-- `lib/config.js`：默认值与配置校验。
+- `lib/config.js`：导出的 volatile `Config` schema、宽容的默认值与校验，以及
+  实时配置引用快照读取。
 - `lib/registry.js`：Cordis original 解包、`start` 包装与恢复。
+- `client.js`：无需额外构建的 DSH Web 客户端模块，提供中英文设置表单；使用宿主
+  模块加载器和官方 row-config 插槽，而不是另一套构建或 HTTP 接口。
 - `test/`、`test-support/`：假注册表/handle、定时器、持久化与 writer 夹具、单测。
 - [docs/design.md](docs/design.md)：架构与完整安全逻辑。
 - [docs/compatibility.md](docs/compatibility.md)：已验证版本、依赖的内部形状与升级

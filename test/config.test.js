@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_CONFIG, CONFIG_LIMITS, normalizeConfig } from '../lib/config.js';
+import {
+  Config,
+  DEFAULT_CONFIG,
+  CONFIG_LIMITS,
+  normalizeConfig,
+  readConfigSnapshot,
+} from '../lib/config.js';
 
 test('DEFAULT_CONFIG matches the documented defaults', () => {
   assert.deepEqual(DEFAULT_CONFIG, {
@@ -136,4 +142,57 @@ test('a throwing warning sink does not break normalization', () => {
     },
   );
   assert.equal(config.idleTimeoutMs, DEFAULT_CONFIG.idleTimeoutMs);
+});
+
+test('Config exports a validated schema with a volatile reference for every field', () => {
+  const refs = Config({});
+  for (const key of Object.keys(DEFAULT_CONFIG)) {
+    assert.equal(typeof refs[key]?.get, 'function', `${key} should be volatile`);
+  }
+  assert.deepEqual(readConfigSnapshot(refs), {
+    ...DEFAULT_CONFIG,
+    excludeSessionIds: [],
+  });
+
+  const custom = Config({
+    enabled: false,
+    idleTimeoutMs: CONFIG_LIMITS.idleTimeoutMsMin,
+    sweepIntervalMs: CONFIG_LIMITS.sweepIntervalMsMax,
+    excludeSessionIds: ['one', 'two'],
+    dryRun: true,
+    logEvictions: false,
+  });
+  assert.deepEqual(readConfigSnapshot(custom), {
+    enabled: false,
+    idleTimeoutMs: 1_000,
+    sweepIntervalMs: 3_600_000,
+    excludeSessionIds: ['one', 'two'],
+    dryRun: true,
+    logEvictions: false,
+  });
+});
+
+test('Config rejects values outside the documented types and numeric bounds', () => {
+  assert.throws(() => Config({ idleTimeoutMs: 999 }), /idleTimeoutMs.*>= 1000/);
+  assert.throws(() => Config({ sweepIntervalMs: 999 }), /sweepIntervalMs.*>= 1000/);
+  assert.throws(() => Config({ sweepIntervalMs: 3_600_001 }), /sweepIntervalMs.*<= 3600000/);
+  assert.throws(() => Config({ enabled: 'yes' }), /enabled.*boolean/);
+  assert.throws(() => Config({ dryRun: 1 }), /dryRun.*boolean/);
+  assert.throws(() => Config({ logEvictions: 'no' }), /logEvictions.*boolean/);
+  assert.throws(() => Config({ excludeSessionIds: 'abc' }), /excludeSessionIds.*array/);
+  assert.throws(() => Config({ excludeSessionIds: ['ok', 2] }), /excludeSessionIds.*string/);
+});
+
+test('readConfigSnapshot reads refs and plain objects without unrelated keys', () => {
+  let enabled = true;
+  const plain = {
+    enabled: { get: () => enabled },
+    idleTimeoutMs: 5_000,
+    unknown: 'ignored',
+  };
+  assert.deepEqual(readConfigSnapshot(plain), { enabled: true, idleTimeoutMs: 5_000 });
+  enabled = false;
+  assert.deepEqual(readConfigSnapshot(plain), { enabled: false, idleTimeoutMs: 5_000 });
+  assert.equal(readConfigSnapshot(null), null);
+  assert.equal(readConfigSnapshot('bad'), 'bad');
 });

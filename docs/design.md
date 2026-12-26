@@ -1,8 +1,9 @@
 # dsh-idle-evict design
 
-Status: implemented v1 (0.1.0). This document describes the code in `lib/`
-and the compatibility assumptions it relies on. It intentionally omits
-deployment-specific hosts, credentials, and local paths.
+Status: implemented in 0.1.0 plus the unreleased settings-page feature. This
+document describes the code in `lib/` and `client.js`, and the compatibility
+assumptions they rely on. It intentionally omits deployment-specific hosts,
+credentials, and local paths.
 
 The only DSH version used for source review and isolated integration at the
 time of writing is **0.4.0-alpha.1**. See [compatibility.md](compatibility.md).
@@ -30,13 +31,16 @@ Goals:
   (default: 30 minutes) using `AgentHandle.dispose()`.
 - Preserve session history and transparent resume after eviction.
 - Never dispose an agent that is working or still has pending automatic work.
-- Work as a standalone plugin with no DSH core changes, no runtime
-  dependencies, and safe degradation if an internal API changes.
+- Work as a standalone plugin with no DSH core changes, no build step, and
+  safe degradation if an internal API changes.
 - Offer dry-run observation, exclusions, and clear lifecycle behavior.
+- Let an operator edit, validate, and save every option from the official DSH
+  plugin settings page while the plugin keeps running.
 
 Non-goals for v1:
 
-- Memory quotas, byte-size accounting, LRU, or a management UI.
+- Memory quotas, byte-size accounting, LRU, or management UI beyond this
+  plugin's settings form.
 - Evicting subagents (DSH's subagent service owns their lifetime).
 - Editing, truncating, or deleting persisted session files.
 - Replacing process supervisors or OS memory limits.
@@ -64,30 +68,115 @@ idle timer sweeps tracked entries -> conservative synchronous/asynchronous check
 calls the wrapped `start` with a different receiver. A `start` rejection or
 synchronous throw is propagated unchanged and never tracked.
 
-## 4. Plugin surface and configuration
+## 4. Plugin surface, configuration, and settings
 
-The package is ESM JavaScript for Node 24 with no build step and no runtime
-dependencies. Its exports are `name = 'idle-evict'`, `inject = ['agents']`,
-and `apply(ctx, config)`. `dsh.bundle.patch` inserts the plugin from
-`cordis.patch.yml` with id `idle-evict`.
+The Host package is ESM JavaScript for Node 24 with no build step. It imports
+one runtime dependency, `@deepseek-ai/schemastery` (`~3.20.2-alpha.3`), only to
+build the `Config` schema understood by DSH's settings service. Host exports
+are `name = 'idle-evict'`, `inject = ['agents']`, `apply(ctx, config)`, and
+`Config`. `package.json` also exports `./client` and declares
+`dsh.client: { platform: 'web', immediately: true, inject:
+['@deepseek-ai/dsh-client-ui-plugin-manager'] }`. `dsh.bundle.patch` inserts
+the Host plugin from `cordis.patch.yml` with id `idle-evict`; the plugin
+manager discovers the browser module through package metadata. There is no
+bundler and no second HTTP API: the browser module is loaded by DSH's own
+module loader and calls the official settings RPC through the form controller.
 
-`lib/config.js` validates configuration once at load time. Missing or `null`
-configuration uses defaults silently. Invalid values fall back to their
-default and issue a warning. Unknown keys are ignored.
+### 4.1 Schema, defaults, and live references
+
+`lib/config.js` exports a schemastery `Config` object. Every one of its six
+fields carries `.volatile()`. DSH's settings service exposes only volatile
+fields in its generated form and allows `configEditor` to save them by updating
+the loader's live references without re-applying the plugin.
 
 | Key | Type | Default | Validation / meaning |
 | --- | --- | --- | --- |
-| `enabled` | boolean | `true` | `false` installs no hooks, listeners, or timer |
-| `idleTimeoutMs` | finite number | `1800000` | At least `1000` milliseconds; defaults to 30 minutes |
+| `enabled` | boolean | `true` | `false` pauses sweeps and eviction while leaving hooks installed for live re-enable |
+| `idleTimeoutMs` | finite number | `1800000` | At least `1000` milliseconds; defaults to 30 minutes; no schema maximum |
 | `sweepIntervalMs` | finite number | `60000` | From `1000` through `3600000`; timer is unref'd |
-| `excludeSessionIds` | string[] | `[]` | Non-empty strings only; duplicates removed; valid entries are kept if others are dropped |
+| `excludeSessionIds` | string[] | `[]` | Strings; the form trims and removes duplicates; eligibility uses the current list |
 | `dryRun` | boolean | `false` | Reads persistence state but never flushes or disposes |
 | `logEvictions` | boolean | `true` | Controls info logs for would-evict and evicted events; warnings are still emitted |
 
-Configuration is not hot-reloaded; restart or reload the plugin after editing
-it. Log messages use the host logger when usable and fall back to `console`.
+When the schema is active, DSH calls `apply()` with an object of live
+references such as `{ enabled: { get() }, ... }`, not with a frozen plain
+object. `readConfigSnapshot()` reads those references into a plain object;
+`normalizeConfig()` is still the tolerant runtime reader used for plain
+objects, old profiles, and tests. Missing or `null` input uses defaults.
+Invalid plain-object values fall back to their defaults with a warning and
+unknown keys are ignored. A getter failure in `refreshConfig()` keeps the
+last normalized values instead of installing a half-valid config.
+
+Saving a valid volatile field in the settings page updates the references
+first. The loader then emits `loader/volatile-update` on this plugin's context
+(no plugin re-apply). The plugin registers a fifth listener for it:
+`onConfigUpdate()` refreshes its snapshot, clears the per-entry `warned` flags
+so a dry-run notice can appear again after settings change, and calls
+`startTimer()`. `startTimer()` is a no-op when the interval is unchanged;
+otherwise it clears the previous interval and creates a new unref'd one.
+Eligibility and the final pre-dispose decision call `refreshConfig()` again,
+so timeout, exclusions, dry-run, logging, and enabled state are read from the
+latest saved values. Disabling affects candidates already checking as well:
+`idleAndExpired()` returns false when disabled. A disposal already started is
+not cancelled.
+
+With `enabled: false`, `sweep()` returns without queuing candidates, but
+installation still wraps `start`, registers listeners, keeps tracking sessions
+started while disabled, and retains their idle clocks. This is deliberate:
+the settings page must be able to turn the plugin back on in the same running
+process. When re-enabled, an already tracked idle session whose threshold has
+elapsed can become immediately eligible. Sessions already live before the
+plugin was first installed still have no retained handle and remain
+untracked. Exclusion is checked at eligibility time rather than at tracking
+time, so removing an id from `excludeSessionIds` affects existing entries too.
+
+Host logging uses the host logger when usable and falls back to `console`.
 Every logging path is guarded; a throwing logger getter cannot prevent plugin
 installation.
+
+### 4.2 Settings page client
+
+`client.js` is a plain browser module wrapped in
+`window.__ModuleLoader__.load({ id: 'dsh-idle-evict', factory(require) { ... }
+})`. Its factory resolves React from DSH's host module table (it is not a
+package dependency) and returns `inject: ['slots', 'locale']`. In `apply`, two
+`ctx.effect` calls register English and Chinese locale dictionaries under
+`idleEvict` and register one `plugins.row.config` slot entry whose `name` is
+the slot name and whose `key` is `dsh-idle-evict#idle-evict`; both effect disposers
+are returned for host cleanup. The module also registers its small CSS stylesheet through
+the loader metadata, using DSH theme variables so light and dark themes are
+readable. There is no React/JSX build step.
+
+The official plugin manager renders that slot as the plugin row's
+configuration page. The component receives `view` and `form`; for
+`view === 'summary'` it returns a one-line summary, and for `view === 'page'`
+it renders the six-field form. `form.state` is the Host-provided snapshot
+(`status`, `value`, `revision`, `writable`); the component observes it through
+props as the official settings mirror refreshes. It shows an unavailable
+message when no form exists or the state is unavailable, a loading message
+while state is `loading`, disables inputs while not writable or saving, and
+offers **Discard changes** only for a valid dirty draft.
+
+Drafts are local strings/booleans. Boolean switches update state directly.
+Numbers are parsed as finite numbers and checked against the exported bounds
+(`1000 <= idleTimeoutMs`, `1000 <= sweepIntervalMs <= 3600000`); a blank
+number field is omitted from the patch so the Host default applies. Exclusions
+are split on newlines and commas, trimmed, empty entries dropped, and
+deduplicated with a `Set`. Save is disabled while the draft is unchanged or
+invalid or a save is pending. On submit, the component sends one atomic
+`form.mutate(ops, state.revision)` containing only changed paths:
+`{ op: 'set', path: ['field'], value }`, or `{ op: 'unset', path: ['field'] }`
+for a cleared numeric field. A successful result shows a localized saved
+message and waits for the next Host snapshot/revision; a conflict or rejected
+write re-reads the Host state and reports a localized error while preserving
+the draft when possible. `Discard changes` resets the draft from the last
+Host snapshot. The form never writes profile files or opens a custom RPC path.
+
+Client validation mirrors, but does not replace, Host validation by
+`Config`/`configEditor`. If the browser module is unavailable or the Host
+model changes, eviction in the Host entry is unaffected; only the settings
+page is missing. This slot and module-loader contract is version-specific and
+is listed in [compatibility.md](compatibility.md).
 
 ## 5. Lifecycle and state
 
@@ -95,15 +184,16 @@ installation.
 capability (`agents.get/list`, raw `start`, `ctx.on`, `ctx.waterfall`, or
 `ctx.effect`) logs a warning and disables the plugin without hooking anything.
 Unexpected errors from context getters or partial setup are contained and
-cleaned up. `enabled: false` returns before any hook is installed.
+cleaned up. `enabled: false` does not skip installation: hooks and tracking
+remain present so a later settings-page save can enable eviction live.
 
-Installation registers four listeners with `ctx.on` and keeps their disposers:
-`agent/status`, `session/event`, `agent/disposed`, and `schedule/changed`.
-It then wraps raw `start` and registers the timer. `start` is installed as an
-own wrapper only after validation; `stop` restores an existing own `start` or
-deletes the own wrapper when the original was inherited from the prototype.
-It only restores if the raw property is still this plugin's wrapper, so it
-never overwrites a foreign replacement.
+Installation registers five listeners with `ctx.on` and keeps their disposers:
+`agent/status`, `session/event`, `agent/disposed`, `schedule/changed`, and
+`loader/volatile-update`. It then wraps raw `start` and registers the timer.
+`start` is installed as an own wrapper only after validation; `stop` restores
+an existing own `start` or deletes the own wrapper when the original was
+inherited from the prototype. It only restores if the raw property is still
+this plugin's wrapper, so it never overwrites a foreign replacement.
 
 `ctx.effect` owns the cleanup callback. `stop` is idempotent and:
 
@@ -133,8 +223,11 @@ Each tracked top-level session has one entry with:
 
 Tracking happens only for a handle returned by `start()` while the plugin is
 active. Untracked cases are: no string id, no `dispose` function, session
-header `origin === 'subagent'`, an excluded id, a missing or unusable session
-store/persistence backend, and a start that resolves after plugin stop.
+header `origin === 'subagent'`, a missing or unusable session
+store/persistence backend, and a start that resolves after plugin stop. An
+excluded id is still tracked but can never pass `idleAndExpired()` while it
+remains in the current exclusion list; removing it from the list takes effect
+without re-tracking.
 
 An existing entry with the same id is never replaced while its old agent is
 still what `agents.get(id)` returns. If an old notification was missed and
@@ -329,10 +422,12 @@ timer is `unref()`'d so it does not keep a process alive by itself.
   local/durable header mismatch all skip. A session that cannot be evicted
   safely stays resident and, where appropriate, warns once per idle cycle.
 - **Internal compatibility:** wrapping `start`, unwrapping Cordis traceable
-  proxies, phase shape, persistence tracker/writer layout, and terminal owner
-  fields are version-specific. Unsupported core capabilities disable the
-  plugin; unfamiliar optional structures protect candidates. Rerun isolated
-  validation after any DSH upgrade.
+  proxies, phase shape, persistence tracker/writer layout, terminal owner
+  fields, volatile config references, the settings slot, and module-loader
+  conventions are version-specific. Unsupported core capabilities disable the
+  plugin; unfamiliar optional structures protect candidates. The settings page
+  degrades separately when its optional client contract is unavailable. Rerun
+  isolated validation after any DSH upgrade.
 - **Pre-existing agents:** sessions already live when the plugin is enabled
   have no handle known to the plugin and are not tracked. Restart DSH once
   after installation so existing sessions are resumed through `start()` and
@@ -355,12 +450,15 @@ timer is `unref()`'d so it does not keep a process alive by itself.
 ## 9. Testing and acceptance
 
 Unit tests run on Node's built-in runner (`npm test` = `node --test`) with no
-real DSH dependency. The suite at this revision contains **153 passing tests**
-across configuration, wrapper/receiver/restoration, lifecycle, events, idle
-gates, goal behavior, persistence and JSONL writer validation, concurrency,
-error containment, and same-id edge cases. Test helpers provide a fake
-registry, handle, timers, activity waterfall, optional services, and a live
-JSONL writer shape. No test requires network access or credentials.
+real DSH dependency. The suite at this revision contains **171 passing tests**
+across configuration schema/defaults/bounds, snapshot reads of volatile
+references, live timeout/exclusion/timer changes, disable/re-enable behavior,
+settings-form rendering and validation, mutation success/error/conflict paths,
+wrapper/receiver/restoration, lifecycle, events, idle gates, goal behavior,
+persistence and JSONL writer validation, concurrency, error containment, and
+same-id edge cases. Test helpers provide a fake registry, handle, timers,
+activity waterfall, optional services, a live JSONL writer shape, and a small
+React-like client harness. No test requires network access or credentials.
 
 The isolated real-DSH validation and its limits are documented in
 [verification.md](verification.md). The production 24-hour dry-run and

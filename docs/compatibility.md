@@ -6,10 +6,11 @@
 | --- | --- | --- |
 | DSH | `0.4.0-alpha.1` | Source/API review and isolated real-host integration |
 | Node.js | `24.24.0` on Linux | Real-host integration |
-| Node.js | `24.9.0` on Windows | Unit suite (`node --test`), 153 tests |
+| Node.js | `24.9.0` on Windows | Unit suite (`node --test`), 171 tests |
 | Session backend | JSONL, uncounted snapshots | Real-host eviction, resume, dry-run, and live-writer checks |
 | Session backend | Counted snapshots (`eventCount`) | Unit fixtures only; no separate real SQLite integration |
 | DSH plugin manager | `dsh plugin --profile web add <local.tgz> --offline --ignore-scripts` in isolation | Bundle auto-insertion, default load, and a 1000/1000 ms two-eviction run; no manual patch |
+| DSH settings page | DSH `0.4.0-alpha.1`, official plugin manager and settings services in an isolated Web profile | Form opened in a real browser, invalid input blocked, six fields saved to the profile patch and read back, Host PID unchanged |
 
 Other DSH versions, other persistence backends, and other Node major versions
 are **untested**. `package.json` declares `engines.node: ">=24"` and
@@ -67,9 +68,39 @@ The plugin is intentionally small but relies on these host contracts:
    and `jobs.list(sessionId)` (owner/status fields) are used when those
    services exist. Malformed or uninspectable present services protect the
    session. The terminal/controller owner shape is version-specific.
+10. **Settings schema and live config:** the Host entry exports a
+    `@deepseek-ai/schemastery` `Config` object whose six fields are
+    `.volatile()`. With a schema-backed profile, `apply()` receives live
+    references with `.get()` rather than a plain object. Saving a volatile
+    field updates those references and emits `loader/volatile-update` on the
+    owning context without re-applying the plugin. `readConfigSnapshot()`
+    converts either form to a plain snapshot; plain/old configs still use the
+    tolerant `normalizeConfig()` fallback. The runtime dependency is
+    `@deepseek-ai/schemastery` `~3.20.2-alpha.3` (resolved to
+    `3.20.2-alpha.3` here); all other Host APIs are read from `ctx`.
+11. **Settings save path:** the browser module only uses the official
+    `form.state` and `form.mutate(ops, expectedRevision)` supplied by the
+    plugin-manager row page. DSH validates against the Host `Config` schema,
+    writes the profile patch through `configEditor`, updates volatile
+    references, and emits `settings/document-updated`. The client sends
+    atomic path operations (`set`/`unset`) and never opens its own RPC or
+    writes profile files. Saving ordinary volatile fields in this version
+    does not reload the plugin; a valid save takes effect live.
+12. **Browser module and slot:** `package.json.exports["./client"]` points at
+    a plain `window.__ModuleLoader__.load({ id, factory(require) { ... } })`
+    module; `dsh.client` declares `platform: 'web'`, `immediately: true`, and
+    injection of `@deepseek-ai/dsh-client-ui-plugin-manager`. The factory
+    resolves React and `h` from the host module table, uses
+    `ctx.slots.inject('plugins.row.config', ...)` with key
+    `dsh-idle-evict#idle-evict` and the locale namespace `idleEvict`, and registers
+    a stylesheet through loader metadata. The slot's `{ view, form }` props,
+    `form.mutate` return/conflict behavior, and loader conventions are the
+    DSH 0.4.0-alpha.1 browser contracts, not a public cross-version API.
 
 The services above are accessed through `ctx.get` or host context; there are
-no imports of Cordis or of other DSH packages and no runtime dependencies.
+no imports of Cordis for Host services. The Host entry imports only the
+published schemastery schema builder; the browser module imports nothing at
+build time and receives React from DSH's module loader.
 
 ## Failure behavior by contract
 
@@ -88,7 +119,10 @@ no imports of Cordis or of other DSH packages and no runtime dependencies.
 | Registry lookup throws | Skip without discarding tracking; retry later |
 | Registry lookup returns a different object/null | Forget stale entry; never call its handle |
 | Disposal throws | Log warning once, forget entry; do not retry automatically |
-| Plugin disabled or stopped | No hooks/listeners/timer; unloading never disposes live agents |
+| `enabled: false` saved live | Sweeps and new/continuing checks stop evicting; listeners, wrapper, tracking, and timer remain so the form can re-enable it without a restart |
+| Plugin stopped/unloaded | Hooks/listeners/timer removed; unloading never disposes live agents |
+| Invalid settings-page input | Field error shown; Save disabled. DSH schema/configEditor also rejects invalid saves; valid volatile updates apply live |
+| Settings form missing, no longer writable, rejected, or conflicting | Client shows localized loading/unavailable/error message; eviction in the Host entry is unaffected. A rejected/conflicting save does not silently claim success |
 
 "Skip" always means keep the agent alive; it is not a claim that a session is
 lost. A permanent inability to verify persistence simply suppresses eviction
@@ -117,7 +151,13 @@ Run this after any DSH upgrade or before widening the declared DSH range:
 6. Confirm plugin reload/stop restores `start` and leaves existing sessions
    alive. Check local package installation through the DSH plugin manager in an
    isolated profile.
-7. Only then update this file, the README status, package `engines.dsh`, and
+7. Open the plugin row in the Web UI, check the settings slot renders all six
+   fields and localizes labels/errors, then save invalid and valid values.
+   Confirm the valid save persists in the isolated profile patch, survives a
+   fresh page read, and leaves the Host PID unchanged. Check the
+   `loader/volatile-update` listener, `Config` schema metadata, and row slot
+   contract in the DSH distribution before changing versions.
+8. Only then update this file, the README status, package `engines.dsh`, and
    the changelog. Keep `enabled: false` as the immediate fallback if a host
    upgrade changes internals.
 

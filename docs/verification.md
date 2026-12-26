@@ -1,22 +1,35 @@
 # Verification
 
 This file records what was actually executed for `dsh-idle-evict` 0.1.0 and
-what remains a deployment activity. It contains no credentials, server
-addresses, or operator-local paths.
+the unreleased settings-page revision, and what remains a deployment
+activity. It contains no credentials, server addresses, or operator-local
+paths.
 
 ## Revision verified
 
-- Core `lib/index.js` SHA-256:
-  `f328f345b4b64bb37d3856a9a60cd3eabf5089b9de167d9f5f6a127a5ac0014b`.
-- The 9-file tarball used for the isolated installation check had SHA-256
+- Settings-page revision (current working tree): `lib/index.js` SHA-256
+  `eed9a1e39c6903d67d21bf66eeb8e19d31b46ab2ea1c3481ac7253c83939efb0`,
+  `lib/config.js` SHA-256
+  `1eaf9a6fa2de185c76fb1ce9cb388b708184b6d70bad0a41058b24ec3631f0b9`,
+  and `client.js` SHA-256
+  `f055e4b85dba3e6c2e4899b661bfd3cdc4a9b55e91119a366b37f337ba52a800`.
+  The working-tree UI validation tarball was 28608 bytes, SHA-256
+  `1e1eec56738d3c3937444830c4e4fa0b78ee5946a75b2fe97c22037d84f48477`;
+  its installed `lib/index.js` and `client.js` matched the hashes above.
+  The final tarball built after the README/CHANGELOG edits is 30589 bytes,
+  SHA-256
+  `96a2594f4e709928a162ab3f2dccf220a44bbd91dd58f8985e2c49ab3dda45b0`,
+  with 10 files: `lib/index.js`, `lib/config.js`, `lib/registry.js`,
+  `client.js`, `cordis.patch.yml`, `package.json`, two READMEs, `LICENSE`,
+  and `CHANGELOG.md`. It contains no tests, docs, lockfile, or local tooling.
+- Original 0.1.0 revision: `lib/index.js` SHA-256
+  `f328f345b4b64bb37d3856a9a60cd3eabf5089b9de167d9f5f6a127a5ac0014b`
+  and its 9-file tarball SHA-256
   `ea86f9b9770b1ab3bbc08517c44912e1648bb1003ae800bb68db3a9051ed17d1`.
-- The isolated real-host runs and the final local unit run below used this
-  revision.
-- Package contents are limited by `package.json.files` to `lib/`,
-  `cordis.patch.yml`, `README.md`, `README.zh.md`, `LICENSE`,
-  `CHANGELOG.md`, and package metadata. `npm pack --dry-run` listed exactly
-  9 files in that whitelist; verification notes, `.agent/`, tests, docs, and
-  local tooling are not in the tarball.
+  The isolated eviction/resume runs described below used that revision
+  before the settings feature was added.
+- Package contents are limited by `package.json.files`. `npm pack --dry-run`
+  and the final `npm pack --json` listed exactly the 10 files above.
 
 ## Unit tests
 
@@ -24,16 +37,19 @@ Executed with the bundled Node 24 toolchain on Windows (Node 24.9.0):
 
 ```text
 node --test
-tests 153
+tests 171
 suites 0
-pass 153
+pass 171
 fail 0
 cancelled 0
 skipped 0
 todo 0
 ```
 
-Coverage areas include configuration boundaries and fallback behavior;
+Coverage areas include configuration schema defaults/bounds, tolerant fallback
+behavior, reads from live volatile references, live timeout and exclusion
+changes, timer rescheduling, disable/re-enable behavior, settings-form
+rendering/localization, client validation, save success/error/conflict paths;
 wrapper receiver/arguments/result/rejection propagation; prototype and
 own-property restoration; lifecycle idempotence; status/session-event clock
 behavior; strict `phase.kind`; inbox, terminals, subagents, jobs, goals,
@@ -136,10 +152,56 @@ An offline local-tarball installation was verified in an isolated profile:
   2 plugin flushes, 2 stats, 2 disposals/evictions and 2 deliverability checks.
   The first eviction occurred at **1675 ms**; the same session id resumed and
   was evicted again. All test servers exited 0 without warning or exception.
-- The test was intentionally offline and used `--ignore-scripts`; the plugin
-  has no install scripts or runtime dependencies. This validates bundle patch
-  activation and loading through the real plugin manager, not publication to
-  npm.
+- That initial test was intentionally offline and used `--ignore-scripts`; the
+  0.1.0 baseline had no install scripts or runtime dependencies. It validates
+  bundle patch activation and loading through the real plugin manager, not
+  publication to npm.
+
+### Settings page through the real Web UI (settings-page revision)
+
+This used a fresh isolated Linux home, state, work, and temp directory on the
+same Node 24.24.0 / DSH 0.4.0-alpha.1 environment, a real local-tarball plugin
+installation through `dsh plugin --profile web add`, and a real DSH Web server
+on an ephemeral port. The browser was headless Chrome driven through
+Playwright; no Host API, settings controller, or network response was mocked.
+
+- The plugin manager listed `dsh-idle-evict` as an installed bundle. Opening
+  the official Plugins row, **Settings** tab, and **Configure dsh-idle-evict**
+  displayed the plugin's page and all six controls in the real Web UI.
+  The page was localized in Chinese; the browser reported no page errors.
+- Initial controls matched the Host defaults: enabled `true`, idle
+  `1800000`, sweep `60000`, exclusions empty, dry-run `false`, eviction logging
+  `true`; Save was disabled.
+- Entering `idleTimeoutMs=999` and `sweepIntervalMs=3600001` showed both
+  localized field errors, disabled Save, and hid the discard control. The
+  saved profile had not changed at that point.
+- The form was then changed to `enabled=false`, `idleTimeoutMs=123456`,
+  `sweepIntervalMs=2500`, exclusion input
+  `alpha\nbeta, alpha\n gamma ` (multiline with duplication and whitespace),
+  `dryRun=true`, `logEvictions=false`. Save became enabled.
+- Clicking Save produced the notice `设置已保存。` after **1378 ms**. Reading
+  the isolated profile's `cordis.patch.yml` independently showed exactly those
+  six `idle-evict` fields with exclusions `[alpha, beta, gamma]` (each once).
+  The pre-existing `ui-settings-general` entry and the file's comments
+  remained intact.
+- Reopening the plugin settings page in a fresh page read back `false`,
+  `123456`, `2500`, `alpha/beta/gamma`, `true`, `false` and showed Save
+  disabled again. The Host process PID was unchanged before the form open,
+  after the save, and after the fresh-page readback; no restart or plugin
+  reload occurred.
+- A live page also completed 6 consecutive single-field saves and 6
+  consecutive six-field saves, each showing the success notice in roughly
+  0.85–1.37 seconds.
+
+### Observed UI timing (not reproduced in final runs)
+
+During harness development, one earlier save attempt left the page on
+“Saving…” for the 20-second wait while the Host had already persisted the
+edited values to the profile; a fresh page showed them saved and the Host PID
+was unchanged. That case did not recur in the 12 consecutive saves above or
+in the final reset-and-full-E2E rerun. The root cause of that isolated
+pending UI state was not established; the evidence here does not claim that
+the upstream settings transport can never leave a form pending.
 
 ## Not performed / limits of this evidence
 

@@ -6,7 +6,10 @@ session's in-memory agent state until process restart. It calls DSH's own
 `AgentHandle.dispose()`; session history remains in durable storage and DSH
 resumes the session on the next interaction.
 
-- Zero DSH core changes, zero runtime dependencies, no build step.
+- Zero DSH core changes and no build step. The Host entry has one runtime
+  dependency, `@deepseek-ai/schemastery`, for the official configuration schema.
+- A built-in DSH settings page for editing and validating all options, with
+  saved changes applied to the running plugin without restarting DSH.
 - Default idle timeout: **30 minutes**.
 - Dry-run mode, per-session exclusions, and conservative safety checks.
 - Validated in unit tests and against an isolated real DSH instance
@@ -44,6 +47,12 @@ Restart that DSH process after installation. The package declares a
 `idle-evict`; DSH's plugin manager applies it to the profile. The plugin is
 enabled with safe defaults.
 
+After the restart, open **Plugins -> dsh-idle-evict -> Settings -> Configure
+dsh-idle-evict** in the DSH Web UI. The form edits the profile's
+`cordis.patch.yml` through DSH's `configEditor` and validates values with the
+plugin's exported `Config` schema. Saving a valid form does not restart the
+Host process or reload this plugin.
+
 > **Existing live sessions are not tracked.** The plugin can only retain
 > handles for sessions started after it is active. Restart DSH once after
 > installing so existing sessions are reopened through `AgentRegistry.start()`
@@ -80,15 +89,36 @@ bundle's `cordis.patch.yml` is the reference.
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `enabled` | `true` | `false` installs no wrapper, listeners, or timer. |
+| `enabled` | `true` | `false` pauses sweeps and evictions; live tracking stays installed so the settings page can re-enable it. |
 | `idleTimeoutMs` | `1800000` (30 min) | Minimum idle time; finite number at least `1000` ms. |
 | `sweepIntervalMs` | `60000` | Sweep period, `1000`–`3600000` ms. The timer is unref'd. |
 | `excludeSessionIds` | `[]` | Session ids that must never be evicted. Non-empty strings only. |
 | `dryRun` | `false` | Log candidates once per idle cycle without flushing or disposing. |
 | `logEvictions` | `true` | Emit info logs for would-evict/evicted events. Warnings are still logged when false. |
 
-Invalid values fall back to defaults with a warning. Unknown keys are ignored.
-Configuration is read once at plugin load; restart/reload after changes.
+All six fields are declared volatile in the exported `Config` schema, so DSH's
+settings controller can save them while the plugin is running. A saved value is
+validated by the Host, written to the profile patch, and pushed into the live
+config references; the plugin immediately uses the new timeout, exclusion
+list, dry-run/logging flags, and enabled state, and reschedules the sweep timer
+when the interval changes. The form accepts newline- or comma-separated
+exclusion ids, trims them, and removes duplicates. Invalid form input shows a
+field error and disables Save. If profile YAML is edited by hand instead of
+through the settings page or `configEditor`, reload or restart the DSH profile
+as usual.
+
+`enabled: false` stops new candidate work and prevents eviction, but the
+listener and `start` wrapper remain installed so the form can re-enable the
+plugin later. Sessions started while the plugin is installed keep being
+tracked (idle clocks included) while it is disabled; after re-enabling,
+existing tracked sessions may become immediately eligible. Enabling still does
+not retroactively track sessions that were already live before the plugin was
+installed.
+
+Programmatic and legacy plain-object configurations still go through
+`normalizeConfig`: invalid values fall back to their defaults with a warning,
+and unknown keys are ignored. DSH's schema-backed path rejects invalid form
+saves before they reach the plugin.
 
 ## How it decides
 
@@ -176,12 +206,16 @@ npm test        # Node 24 built-in test runner; no network or real DSH needed
 npm pack --dry-run
 ```
 
-The suite currently has **153 passing tests**. Source layout:
+The suite currently has **171 passing tests**. Source layout:
 
 - `lib/index.js` — install/lifecycle, event tracking, gates, durability
   checks, bounded sweep, and disposal.
-- `lib/config.js` — defaults and validation.
+- `lib/config.js` — exported volatile `Config` schema, tolerant defaults and
+  validation, and the live-reference snapshot reader.
 - `lib/registry.js` — Cordis original unwrapping and `start` wrapper/restore.
+- `client.js` — dependency-free DSH Web client module for the localized
+  settings page; it uses the host module loader and the official row-config
+  slot rather than a second build step.
 - `test/` and `test-support/` — fake registry/handles, timers, persistence and
   writer fixtures, and unit tests.
 - [docs/design.md](docs/design.md) — architecture and exact safety logic.

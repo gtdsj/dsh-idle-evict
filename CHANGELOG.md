@@ -6,6 +6,36 @@ published to npm.
 
 ## [Unreleased]
 
+### Added
+
+- A DSH Web plugin settings page (`client.js`) registered through the official
+  `plugins.row.config` slot. It localizes labels, hints, and status messages
+  in English and Chinese, edits all six options, validates numeric bounds and
+  the exclusion list client-side, supports discarding a draft, and reports
+  saving errors without bypassing DSH's settings RPC.
+- A Host-exported `@deepseek-ai/schemastery` `Config` schema with all six
+  fields marked volatile. Valid settings-page saves are persisted through
+  DSH's `configEditor` and applied to the running plugin without restarting
+  or re-applying it: timeouts and exclusions are read on each check, the sweep
+  timer is rescheduled when its interval changes, and dry-run notices reset.
+- Unit coverage for schema defaults and bounds, safe reads of volatile config
+  references, live timeout/exclusion/timer changes, disable/re-enable
+  behavior, form rendering and validation, and settings-save success/failure
+  paths. The suite now has 171 tests.
+- Isolated real-DSH Web UI evidence: the settings page was opened through the
+  official plugin manager, invalid input blocked saving, a six-field edit was
+  written to the profile patch and read back in a fresh page, and the Host PID
+  stayed unchanged.
+
+### Changed
+
+- The Host entry now has one runtime dependency,
+  `@deepseek-ai/schemastery`, used only for the official settings schema; the
+  browser module still uses the DSH module loader without a build step.
+- `enabled: false` now pauses sweeps and evictions while keeping tracking and
+  hooks installed, so the plugin can be re-enabled live from its settings
+  page. Sessions already live before installation remain untracked.
+
 ## [0.1.0] - 2026-12-26
 
 ### Added
