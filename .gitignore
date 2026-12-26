@@ -1,0 +1,6 @@
+.agent/
+node_modules/
+coverage/
+*.tgz
+.DS_Store
+Thumbs.db

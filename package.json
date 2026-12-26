@@ -1,0 +1,45 @@
+{
+  "name": "dsh-idle-evict",
+  "version": "0.1.0",
+  "description": "Idle-session eviction plugin for DeepSeek Harness: dispose idle top-level agents to release memory without losing session history.",
+  "license": "MIT",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "README.md",
+    "README.zh.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "idle",
+    "eviction",
+    "session",
+    "memory"
+  ],
+  "engines": {
+    "node": ">=24",
+    "dsh": "0.4.0-alpha.1"
+  },
+  "scripts": {
+    "test": "node --test",
+    "prepublishOnly": "npm test"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

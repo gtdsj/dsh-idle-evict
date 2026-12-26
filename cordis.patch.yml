@@ -1,0 +1,14 @@
+# Bundle patch for dsh-idle-evict.
+# Installed by the DSH plugin manager; the inserted Host plugin is enabled by
+# default and uses the safe defaults documented in README.md. To observe only,
+# override config.dryRun to true in the profile's cordis.patch.yml.
+- insert:
+    - id: idle-evict
+      name: dsh-idle-evict
+      config:
+        enabled: true
+        idleTimeoutMs: 1800000
+        sweepIntervalMs: 60000
+        excludeSessionIds: []
+        dryRun: false
+        logEvictions: true
